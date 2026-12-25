@@ -94,7 +94,7 @@ const b = transform(a) // flatten, map, filter: no cross-item dependency
 const c = await parallel(b.map(...))
 ```
 
-At most 16 agents run at the same time in one run (fewer on machines with fewer CPUs). More calls wait in a queue and start as slots become free. You can still pass 100 items to parallel() or pipeline(), and they all complete. A run can start at most 1000 agents in total: a stop for runaway loops, far above any real workflow. One parallel() or pipeline() call accepts at most 4096 items, and a longer list is an error, not a silent cut.
+At most 16 agents run at the same time in all runs together (fewer on machines with fewer CPUs). More calls wait in a queue and start as slots become free. You can still pass 100 items to parallel() or pipeline(), and they all complete. A run can start at most 1000 agents in total: a stop for runaway loops, far above any real workflow. One parallel() or pipeline() call accepts at most 4096 items, and a longer list is an error, not a silent cut.
 
 ## Patterns
 

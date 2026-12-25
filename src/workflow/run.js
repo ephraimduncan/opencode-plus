@@ -7,10 +7,31 @@ import { brief } from "./tools.js"
 // Most agents one run can start, a stop for loops that never end.
 const MAX_AGENTS = 1000
 
-// Agents that run at the same time, unless the plugin options set another count.
-const CONCURRENCY = Math.max(1, Math.min(16, availableParallelism() - 2))
+// Agents of all runs that work at the same time, unless the plugin options set another count.
+export const CONCURRENCY = Math.max(1, Math.min(16, availableParallelism() - 2))
 
 const PREVIEW = 300
+
+// The agent slots that runs share. With one limit for each run, five workflows would start five times the limit.
+export class Slots {
+  constructor(limit = CONCURRENCY) {
+    this.limit = limit
+    this.used = 0
+    this.runs = new Set()
+  }
+
+  // Gives each free slot to the waiting run with the fewest agents, so a large run cannot hold back a small one.
+  wake() {
+    while (this.used < this.limit) {
+      let next
+
+      for (const run of this.runs)
+        if (run.status === "running" && run.waiting.length > 0 && (!next || run.running < next.running)) next = run
+      if (!next) return
+      next.waiting.shift().resolve()
+    }
+  }
+}
 
 // One run of a workflow script. The script runs in a worker thread; each agent() call comes here, waits for a free
 // slot, and runs through `spawn`. Every change calls `onChange`, so the caller can publish the run's state.
@@ -30,7 +51,7 @@ export class Run {
     this.resolve = options.resolve
     this.journal = options.journal ?? (() => {})
     this.onChange = options.onChange ?? (() => {})
-    this.concurrency = options.concurrency ?? CONCURRENCY
+    this.slots = options.slots ?? new Slots()
     this.maxAgents = options.maxAgents ?? MAX_AGENTS
     this.cache = new Map()
     for (const entry of options.cached ?? []) this.cache.set(entry.key, [...(this.cache.get(entry.key) ?? []), entry.result])
@@ -47,6 +68,7 @@ export class Run {
     this.controller = new AbortController()
     this.running = 0
     this.waiting = []
+    this.slots.runs.add(this)
   }
 
   // Runs the script to its end. Resolves when the run completes, fails, or stops; never rejects.
@@ -79,7 +101,7 @@ export class Run {
   resume() {
     if (this.status !== "paused") return
     this.status = "running"
-    this.wake()
+    this.slots.wake()
     this.onChange()
   }
 
@@ -205,7 +227,8 @@ export class Run {
       throw error
     } finally {
       this.running--
-      this.wake()
+      this.slots.used--
+      this.slots.wake()
     }
   }
 
@@ -218,8 +241,8 @@ export class Run {
 
   // Waits for a free agent slot while the run is not paused. Rejects when `signal` aborts first.
   slot(signal) {
-    if (this.status === "running" && this.running < this.concurrency) {
-      this.running++
+    if (this.status === "running" && this.slots.used < this.slots.limit) {
+      this.take()
 
       return Promise.resolve()
     }
@@ -228,7 +251,7 @@ export class Run {
       const entry = {
         resolve: () => {
           signal.removeEventListener("abort", abort)
-          this.running++
+          this.take()
           resolve()
         },
       }
@@ -243,9 +266,9 @@ export class Run {
     })
   }
 
-  wake() {
-    while (this.status === "running" && this.running < this.concurrency && this.waiting.length > 0)
-      this.waiting.shift().resolve()
+  take() {
+    this.running++
+    this.slots.used++
   }
 
   addPhase(title) {
@@ -266,6 +289,7 @@ export class Run {
     for (const agent of this.agents)
       if (agent.status === "queued" || agent.status === "running") Object.assign(agent, { status: "stopped", ended: this.ended })
     this.controller.abort(status)
+    this.slots.runs.delete(this)
     void this.worker?.terminate()
     this.worker = undefined
     this.onChange()

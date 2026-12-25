@@ -18,7 +18,7 @@ import {
   TOOL,
   ULTRACODE,
 } from "./prompts.js"
-import { Run, shorten, summary } from "./run.js"
+import { CONCURRENCY, Run, shorten, summary, Slots } from "./run.js"
 import { validate } from "./schema.js"
 import { parse } from "./script.js"
 import {
@@ -66,11 +66,17 @@ const shared = (globalThis[Symbol.for("opencode-plus.workflows")] ??= {
   ultracode: new Map(),
 })
 
+// The object of an earlier load of the plugin has no slots.
+shared.slots ??= new Slots()
+
 // Adds dynamic workflows to one plugin instance: the workflow tool and its output tool, the notes for workflow agents,
 // ultracode, saved workflows as commands, and the methods of the Workflows panel. Returns the cleanup.
 export async function workflows(ctx, options) {
   const owner = Symbol(ctx.location.directory)
   const controller = new AbortController()
+
+  shared.slots.limit = options.workflowConcurrency ?? CONCURRENCY
+  shared.slots.wake()
 
   const rpc = await ctx.rpc.register(Workflows, {
     list: async (input) => ({ runs: list(input.sessionID) }),
@@ -226,7 +232,7 @@ export async function workflows(ctx, options) {
       args: input.args,
       total: typeof input.budget === "number" && input.budget > 0 ? input.budget : null,
       cached,
-      concurrency: options.workflowConcurrency,
+      slots: shared.slots,
       spawn: (agent, tools) => spawn(item, agent, tools),
       resolve: (ref) => reference(ref, directory),
       journal: (entry) => appendJournal(folder, entry),
