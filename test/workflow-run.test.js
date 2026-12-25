@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test } from "vitest"
-import { Run, shorten } from "../src/workflow/run.js"
+import { Run, shorten, Slots } from "../src/workflow/run.js"
 import { parse } from "../src/workflow/script.js"
 
 const META = "export const meta = { name: 'test-flow', description: 'A test workflow', phases: [{ title: 'Find' }] }\n"
@@ -14,7 +14,7 @@ function start(body, { answer = (prompt) => `done: ${prompt}`, ...options } = {}
     id: "wf_test",
     meta,
     code,
-    concurrency: 16,
+    slots: new Slots(16),
     ...options,
     spawn: async (agent, tools) => {
       spawned.push(agent.prompt)
@@ -137,11 +137,11 @@ describe("pipeline()", () => {
 
 describe("limits", () => {
   // Catches a slot count that is not enforced: six agents with two slots never run more than two at a time.
-  test("runs at most `concurrency` agents at a time", async () => {
+  test("runs at most the number of slots at a time", async () => {
     let running = 0
     let most = 0
     const { done } = start("await parallel([1, 2, 3, 4, 5, 6].map((n) => () => agent('n' + n)))", {
-      concurrency: 2,
+      slots: new Slots(2),
       answer: async (prompt, agent, tools) => {
         most = Math.max(most, ++running)
         await tools.sleep(30)
@@ -153,6 +153,40 @@ describe("limits", () => {
     expect(most).toBe(2)
   })
 
+  // Catches a limit that each run counts for itself: two runs with two slots never run more than two agents together.
+  test("runs at most the shared number of agents in all runs together", async () => {
+    const slots = new Slots(2)
+    let running = 0
+    let most = 0
+    const answer = async (prompt, agent, tools) => {
+      most = Math.max(most, ++running)
+      await tools.sleep(30)
+      running--
+      return prompt
+    }
+    const body = "await parallel([1, 2, 3, 4].map((n) => () => agent('n' + n)))"
+
+    await Promise.all([start(body, { slots, answer }).done, start(body, { slots, answer }).done])
+    expect(most).toBe(2)
+    expect(slots.used).toBe(0)
+  })
+
+  // Catches one queue for all runs, where the agent of a small run starts only after every agent of a large run.
+  test("gives a free slot to the run with the fewest agents", async () => {
+    const slots = new Slots(2)
+    const order = []
+    const answer = async (prompt, agent, tools) => {
+      order.push(prompt)
+      await tools.sleep(60)
+      return prompt
+    }
+    const large = start("await parallel([1, 2, 3, 4, 5, 6].map((n) => () => agent('large' + n)))", { slots, answer })
+    const small = start("await agent('small')", { slots, answer })
+
+    await Promise.all([large.done, small.done])
+    expect(order).toHaveLength(7)
+    expect(order.indexOf("small")).toBeLessThan(4)
+  })
   test("stops a loop at the agent cap", async () => {
     const { run, done, spawned } = start("while (true) await agent('again')", { maxAgents: 3 })
     await done
@@ -254,7 +288,7 @@ describe("control", () => {
   test("stops the run: running agents get an aborted signal and queued ones never start", async () => {
     let aborted = false
     const { run, done, spawned } = start("await parallel([() => agent('a'), () => agent('b')])", {
-      concurrency: 1,
+      slots: new Slots(1),
       answer: async (prompt, agent, tools) => {
         setTimeout(() => run.stop(), 20)
         await tools.sleep(5000)

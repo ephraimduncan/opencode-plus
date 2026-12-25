@@ -192,7 +192,7 @@ To change the behavior of the plugin, use the `options` object of the plugin ent
 | `github` | `true` | Opens links to GitHub pull requests and issues in the GitHub panel. `false` opens them in the browser pane, as other links. |
 | `workflows` | `true` | Lets the agent run workflows. `false` removes the workflow tool, the "Workflows" panel, and the workflow commands. |
 | `workflowSize` | `"medium"` | The number of agents that the agent tries to use in each workflow: `"small"` (less than 5), `"medium"` (less than 10), `"large"` (less than 50), or `"unrestricted"`. If you ask for more agents, the agent uses more. |
-| `workflowConcurrency` | The number of CPU cores minus 2, from 1 to 16 | The maximum number of agents of one workflow that operate at the same time. |
+| `workflowConcurrency` | The number of CPU cores minus 2, from 1 to 16 | The maximum number of workflow agents that operate at the same time. The limit is for all workflows together, not for each workflow. |
 
 When you save a change to the options, OpenCode loads the plugin again with the new values.
 
